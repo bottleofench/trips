@@ -11,18 +11,19 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @Component
 public class MockHotelProvider implements HotelProvider {
 
-    private final AtomicBoolean failNext = new AtomicBoolean(false);
+    private final AtomicInteger failCount = new AtomicInteger(0);
     private final Map<String, BookingResult> byIdemKey = new ConcurrentHashMap<>();
     private final Set<String> active = ConcurrentHashMap.newKeySet();
 
     @Override
     public BookingResult book(CreateTripRequest r, String idempotencyKey) {
-        if (failNext.compareAndSet(true, false)) {
+        if (shouldFail()) {
             log.warn("[HOTEL] simulated failure for key={}", idempotencyKey);
             return BookingResult.fail("Hotel provider unavailable");
         }
@@ -41,11 +42,25 @@ public class MockHotelProvider implements HotelProvider {
         }
     }
 
-    public void failNext() { failNext.set(true); }
+    public void failNext() {
+        failCount.incrementAndGet();
+    }
 
     public void reset() {
-        failNext.set(false);
+        failCount.set(0);
         byIdemKey.clear();
         active.clear();
+    }
+
+    private boolean shouldFail() {
+        while (true) {
+            int current = failCount.get();
+            if (current <= 0) {
+                return false;
+            }
+            if (failCount.compareAndSet(current, current - 1)) {
+                return true;
+            }
+        }
     }
 }
