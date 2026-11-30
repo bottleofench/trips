@@ -38,4 +38,8 @@ public class TripOrder {
     private String failureReason;
     private Instant createdAt;
     private Instant updatedAt;
+
+    @Lob
+    @Column(name = "request_json", columnDefinition = "CLOB")
+    private String requestJson;
 }
