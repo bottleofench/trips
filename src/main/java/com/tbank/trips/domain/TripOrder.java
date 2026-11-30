@@ -38,6 +38,9 @@ public class TripOrder {
     private String failureReason;
     private Instant createdAt;
     private Instant updatedAt;
+    private int compensationAttempts;
+    @Version
+    private Long version;
 
     @Lob
     @Column(name = "request_json", columnDefinition = "CLOB")

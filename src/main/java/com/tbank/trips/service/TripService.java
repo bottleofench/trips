@@ -5,6 +5,8 @@ import com.tbank.trips.domain.TripOrder;
 import com.tbank.trips.domain.TripStatus;
 import com.tbank.trips.dto.BookingResult;
 import com.tbank.trips.dto.CreateTripRequest;
+import com.tbank.trips.exception.InvalidOrderStateException;
+import com.tbank.trips.exception.OrderNotFoundException;
 import com.tbank.trips.provider.FlightProvider;
 import com.tbank.trips.provider.HotelProvider;
 import com.tbank.trips.provider.InsuranceProvider;
@@ -16,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -23,6 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -33,6 +37,8 @@ import java.util.concurrent.*;
 public class TripService {
 
     private static final Duration PROVIDER_TIMEOUT = Duration.ofSeconds(3);
+
+    private static final int MAX_COMPENSATION_ATTEMPTS = 5;
 
     private final TripOrderRepository repo;
     private final FlightProvider flightProvider;
@@ -192,17 +198,27 @@ public class TripService {
     }
 
     private TripOrder finalizeCompensation(TripOrder order) {
-        boolean allCompensated = compensateAll(order);
-        if (allCompensated) {
+        if (compensateAll(order)) {
             order.setStatus(TripStatus.FAILED);
         } else {
-            order.setStatus(TripStatus.COMPENSATING);
-            order.setFailureReason(appendReason(
-                    order.getFailureReason(),
-                    "Compensation incomplete, pending retry"
-            ));
+            int attempts = order.getCompensationAttempts() + 1;
+            order.setCompensationAttempts(attempts);
+            order.setStatus(attempts >= MAX_COMPENSATION_ATTEMPTS
+                    ? TripStatus.COMPENSATION_FAILED : TripStatus.COMPENSATING);
+            order.setFailureReason(appendReason(order.getFailureReason(),
+                    "Compensation incomplete, attempt " + attempts));
+            if (attempts >= MAX_COMPENSATION_ATTEMPTS) {
+                log.error("MANUAL REVIEW REQUIRED: order {}", order.getId());  // повесьте алерт
+            }
         }
         return save(order);
+    }
+
+    @Scheduled(fixedDelay = 30_000)
+    public void retryCompensations() {
+        Instant stale = Instant.now().minusSeconds(30);
+        repo.findByStatusAndUpdatedAtBefore(TripStatus.COMPENSATING, stale)
+                .forEach(this::finalizeCompensation);
     }
 
     private void markStepFailed(TripOrder order, Step step) {
@@ -212,6 +228,19 @@ public class TripService {
             case INSURANCE -> order.setInsuranceStatus(StepStatus.FAILED);
             case TRANSFER  -> order.setTransferStatus(StepStatus.FAILED);
         }
+    }
+
+    public TripOrder cancel(String id) {
+        TripOrder o = repo.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
+
+        if (o.getStatus() == TripStatus.COMPENSATING || o.getStatus() == TripStatus.FAILED) {
+            return o;                                   // уже отменяется/отменён: идемпотентно
+        }
+        if (repo.transition(id, TripStatus.COMPLETED, TripStatus.COMPENSATING, Instant.now()) == 0) {
+            TripStatus current = repo.findById(id).map(TripOrder::getStatus).orElse(null);
+            throw new InvalidOrderStateException(id, current);
+        }
+        return finalizeCompensation(repo.findById(id).orElseThrow());
     }
 
     // ================= COMPENSATION =================
