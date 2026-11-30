@@ -1,4 +1,9 @@
 package com.tbank.trips.provider;
 
-public class FlightProvider {
+import com.tbank.trips.dto.BookingResult;
+import com.tbank.trips.dto.CreateTripRequest;
+
+public interface FlightProvider {
+    BookingResult book(CreateTripRequest r);
+    void cancel(String bookingId);
 }

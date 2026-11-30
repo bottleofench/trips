@@ -1,4 +1,9 @@
-package com.tbank.trips.dto;
+package com.tbank.trips.provider;
+
+import com.tbank.trips.dto.BookingResult;
+import com.tbank.trips.dto.CreateTripRequest;
 
 public interface HotelProvider {
+    BookingResult book(CreateTripRequest r);
+    void cancel(String bookingId);
 }

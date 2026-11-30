@@ -3,6 +3,7 @@ package com.tbank.trips.provider.mock;
 import com.tbank.trips.dto.BookingResult;
 import com.tbank.trips.dto.CreateTripRequest;
 import com.tbank.trips.provider.FlightProvider;
+import com.tbank.trips.provider.InsuranceProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Component
-public class MockHotelProvider implements FlightProvider {
+public class MockInsuranceProvider implements InsuranceProvider {
 
     private final AtomicBoolean failNext = new AtomicBoolean(false);
     private final Map<String, BookingResult> active = new ConcurrentHashMap<>();
@@ -21,19 +22,19 @@ public class MockHotelProvider implements FlightProvider {
     @Override
     public BookingResult book(CreateTripRequest r) {
         if (failNext.compareAndSet(true, false)) {
-            log.warn("[HOTEL] simulated failure");
-            return BookingResult.fail("Hotel provider unavailable");
+            log.warn("[INSURANCE] simulated failure");
+            return BookingResult.fail("Insurance provider unavailable");
         }
-        String id = "HO-" + UUID.randomUUID();
+        String id = "IN-" + UUID.randomUUID();
         active.put(id, BookingResult.ok(id));
-        log.info("[HOTEL] booked {}", id);
+        log.info("[INSURANCE] booked {}", id);
         return BookingResult.ok(id);
     }
 
     @Override
     public void cancel(String bookingId) {
         active.remove(bookingId);
-        log.info("[HOTEL] cancelled {}", bookingId);
+        log.info("[INSURANCE] cancelled {}", bookingId);
     }
 
     public void failNext() { failNext.set(true); }

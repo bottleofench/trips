@@ -1,4 +1,5 @@
 package com.tbank.trips.domain;
 
-public class StepStatus {
+public enum StepStatus {
+    PENDING, SUCCESS, FAILED, CANCELLED
 }
