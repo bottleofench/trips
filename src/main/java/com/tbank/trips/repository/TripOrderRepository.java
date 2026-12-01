@@ -21,7 +21,7 @@ public interface TripOrderRepository extends JpaRepository<TripOrder, String> {
     List<TripOrder> findByStatusAndUpdatedAtBefore(TripStatus status, Instant threshold);
 
     @Transactional
-    @Modifying(clearAutomatically = true)
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update TripOrder o set o.status = :to, o.updatedAt = :now " +
             "where o.id = :id and o.status = :from")
     int transition(@Param("id") String id,

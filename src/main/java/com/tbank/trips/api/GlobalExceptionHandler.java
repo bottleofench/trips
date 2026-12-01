@@ -1,4 +1,4 @@
-package com.tbank.trips.web;
+package com.tbank.trips.api;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;

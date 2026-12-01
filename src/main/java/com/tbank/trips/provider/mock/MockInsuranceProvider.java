@@ -4,6 +4,7 @@ import com.tbank.trips.dto.BookingResult;
 import com.tbank.trips.dto.CreateTripRequest;
 import com.tbank.trips.provider.InsuranceProvider;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
@@ -14,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Component
+@Profile({"providers", "embedded"})
 public class MockInsuranceProvider implements InsuranceProvider {
 
     private final AtomicBoolean failNext = new AtomicBoolean(false);

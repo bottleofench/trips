@@ -10,6 +10,24 @@ spring:
     properties:
       hibernate:
         format_sql: true
+  kafka:
+    bootstrap-servers: localhost:29092
+    consumer:
+      group-id: trips-orchestrator
+      auto-offset-reset: earliest
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    listener:
+      concurrency: 3
+
+saga:
+  step-timeout: 10s
+  compensation-retry-after: 30s
+  max-compensation-attempts: 5
+  scan-ms: 5000
+  outbox-poll-ms: 300
 
 server:
   port: 8080
