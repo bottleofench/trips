@@ -1,0 +1,8 @@
+package com.tbank.trips.domain.booking;
+
+public enum ChangePhase {
+    BOOKING_NEW_HOTEL, BOOKING_NEW_TRANSFER,
+    CANCELLING_NEW_TRANSFER, CANCELLING_NEW_HOTEL,
+    CANCELLING_OLD_TRANSFER, CANCELLING_OLD_HOTEL,
+    DONE
+}

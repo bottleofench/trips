@@ -1,0 +1,6 @@
+package com.tbank.trips.domain.booking;
+
+public enum TripStatus {
+    IN_PROGRESS, WAITING_FOR_FLIGHT, WAITING_FOR_HOTEL, COMPLETED,
+    COMPENSATING, COMPENSATION_FAILED, FAILED, CANCELLED
+}

@@ -3,7 +3,7 @@ package com.tbank.trips.saga;
 import com.tbank.trips.messaging.StepCommand;
 import com.tbank.trips.messaging.StepReply;
 import com.tbank.trips.messaging.Topics;
-import com.tbank.trips.v2.BookingService;
+import com.tbank.trips.saga.booking.BookingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
@@ -13,7 +13,6 @@ import tools.jackson.databind.ObjectMapper;
 @Orchestrator
 @RequiredArgsConstructor
 public class ReplyListener {
-    private final SagaCoordinator saga;
     private final BookingService booking;
     private final ObjectMapper objectMapper;
 
@@ -22,8 +21,6 @@ public class ReplyListener {
         StepReply reply = objectMapper.readValue(payload, StepReply.class);
         if (StepCommand.isV2BookingKey(reply.bookingKey())) {
             booking.onReply(reply);
-        } else {
-            saga.onReply(reply);
         }
     }
 }

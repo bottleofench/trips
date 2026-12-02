@@ -1,7 +1,6 @@
 package com.tbank.trips.provider.mock;
 
 import com.tbank.trips.dto.BookingResult;
-import com.tbank.trips.dto.CreateTripRequest;
 import com.tbank.trips.provider.HotelProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
@@ -11,7 +10,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
@@ -24,7 +22,7 @@ public class MockHotelProvider implements HotelProvider {
     private final Set<String> active = ConcurrentHashMap.newKeySet();
 
     @Override
-    public BookingResult book(CreateTripRequest r, String idempotencyKey) {
+    public BookingResult book(String idempotencyKey) {
         if (shouldFail()) {
             log.warn("[HOTEL] simulated failure for key={}", idempotencyKey);
             return BookingResult.fail("Hotel provider unavailable");

@@ -1,7 +1,6 @@
 package com.tbank.trips.provider.mock;
 
 import com.tbank.trips.dto.BookingResult;
-import com.tbank.trips.dto.CreateTripRequest;
 import com.tbank.trips.provider.TransferProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
@@ -23,7 +22,7 @@ public class MockTransferProvider implements TransferProvider {
     private final Set<String> active = ConcurrentHashMap.newKeySet();
 
     @Override
-    public BookingResult book(CreateTripRequest r, String idempotencyKey) {
+    public BookingResult book(String idempotencyKey) {
         if (failNext.compareAndSet(true, false)) {
             log.warn("[TRANSFER] simulated failure for key={}", idempotencyKey);
             return BookingResult.fail("Transfer provider unavailable");

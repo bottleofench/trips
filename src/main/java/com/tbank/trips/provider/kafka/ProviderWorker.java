@@ -2,7 +2,6 @@ package com.tbank.trips.provider.kafka;
 
 import com.tbank.trips.domain.StepType;
 import com.tbank.trips.dto.BookingResult;
-import com.tbank.trips.messaging.CommandAction;
 import com.tbank.trips.messaging.StepCommand;
 import com.tbank.trips.messaging.StepReply;
 import com.tbank.trips.messaging.Topics;
@@ -19,7 +18,6 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -35,10 +33,8 @@ public class ProviderWorker {
     private final TransferProvider transfer;
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper objectMapper;
-    private final V2ProviderReservations v2Reservations;
+    private final ProviderReservations reservations;
 
-    private final Map<String, String> keyToBookingId = new ConcurrentHashMap<>();
-    private final Set<String> cancelledKeys = ConcurrentHashMap.newKeySet();
     private final Map<StepType, AtomicInteger> cancelFailures = new ConcurrentHashMap<>();
     private final Map<StepType, AtomicInteger> bookHangs = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> flightFailuresByDirection = new ConcurrentHashMap<>();
@@ -47,58 +43,34 @@ public class ProviderWorker {
             groupId = "providers")
     public void onCommand(String payload) {
         StepCommand command = objectMapper.readValue(payload, StepCommand.class);
-        if (StepCommand.isV2BookingKey(command.bookingKey())) {
-            StepReply reply = v2Reservations.handle(command, () -> bookV2(command),
-                    id -> cancelProvider(command.step(), id), () -> take(cancelFailures, command.step()));
-            if (reply != null) kafka.send(Topics.REPLIES, command.orderId(), objectMapper.writeValueAsString(reply)).join();
-            return;
+        if (!StepCommand.isV2BookingKey(command.bookingKey())) return;
+
+        StepReply reply = reservations.handle(command, () -> book(command),
+                id -> cancelProvider(command.step(), id), () -> take(cancelFailures, command.step()));
+        if (reply != null) {
+            kafka.send(Topics.REPLIES, command.orderId(), objectMapper.writeValueAsString(reply)).join();
         }
-        if (command.action() == CommandAction.BOOK && shouldHang(command)) return;
-        StepReply reply = command.action() == CommandAction.BOOK ? bookLegacy(command) : cancelLegacy(command);
-        kafka.send(Topics.REPLIES, command.orderId(), objectMapper.writeValueAsString(reply));
     }
 
-    private BookingResult bookV2(StepCommand command) {
+    private BookingResult book(StepCommand command) {
         if (shouldHang(command)) return null;
         StepCommand.BookingDetails details = command.booking();
         String direction = details == null ? null : details.direction();
         if (command.step() == StepType.FLIGHT && direction != null && take(flightFailuresByDirection, direction)) {
             return BookingResult.fail("Flight provider unavailable");
         }
-        log.info("[{}] v2 booking offer={} hotel={} direction={} key={}", command.step(),
+        log.info("[{}] booking offer={} hotel={} direction={} key={}", command.step(),
                 details == null ? null : details.offerId(), details == null ? null : details.hotelId(),
                 direction, command.bookingKey());
         return bookProvider(command);
     }
 
-    private StepReply bookLegacy(StepCommand command) {
-        if (cancelledKeys.contains(command.bookingKey())) {
-            return new StepReply(command.orderId(), command.step(), command.action(), command.bookingKey(),
-                    false, null, "booking key was cancelled");
-        }
-        BookingResult result = bookProvider(command);
-        if (result.success()) keyToBookingId.put(command.bookingKey(), result.bookingId());
-        return new StepReply(command.orderId(), command.step(), command.action(), command.bookingKey(),
-                result.success(), result.bookingId(), result.error());
-    }
-
-    private StepReply cancelLegacy(StepCommand command) {
-        if (command.bookingId() != null && take(cancelFailures, command.step())) {
-            return new StepReply(command.orderId(), command.step(), command.action(), command.bookingKey(),
-                    false, null, "simulated cancel failure");
-        }
-        String id = command.bookingId() != null ? command.bookingId() : keyToBookingId.get(command.bookingKey());
-        if (id != null) cancelProvider(command.step(), id);
-        cancelledKeys.add(command.bookingKey());
-        return new StepReply(command.orderId(), command.step(), command.action(), command.bookingKey(), true, null, null);
-    }
-
     private BookingResult bookProvider(StepCommand command) {
         return switch (command.step()) {
-            case FLIGHT -> flight.book(command.trip(), command.bookingKey());
-            case HOTEL -> hotel.book(command.trip(), command.bookingKey());
-            case INSURANCE -> insurance.book(command.trip(), command.bookingKey());
-            case TRANSFER -> transfer.book(command.trip(), command.bookingKey());
+            case FLIGHT -> flight.book(command.bookingKey());
+            case HOTEL -> hotel.book(command.bookingKey());
+            case INSURANCE -> insurance.book(command.bookingKey());
+            case TRANSFER -> transfer.book(command.bookingKey());
         };
     }
 
@@ -118,8 +90,6 @@ public class ProviderWorker {
     }
 
     public void reset() {
-        keyToBookingId.clear();
-        cancelledKeys.clear();
         cancelFailures.clear();
         bookHangs.clear();
         flightFailuresByDirection.clear();

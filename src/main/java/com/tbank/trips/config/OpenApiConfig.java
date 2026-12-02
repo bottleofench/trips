@@ -14,6 +14,6 @@ public class OpenApiConfig {
                 .title("Trips Saga API")
                 .description("Оркестрация бронирования поездки (перелёт, отель, страховка, трансфер) "
                         + "с компенсациями при сбое")
-                .version("1.0.0"));
+                .version("2.0.0"));
     }
 }
