@@ -23,7 +23,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-// provider/kafka/ProviderWorker.java
 @Slf4j
 @Component
 @Profile({"providers", "embedded"})
@@ -36,38 +35,86 @@ public class ProviderWorker {
     private final TransferProvider transfer;
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper objectMapper;
+    private final V2ProviderReservations v2Reservations;
 
     private final Map<String, String> keyToBookingId = new ConcurrentHashMap<>();
-    private final Set<String> cancelledKeys = ConcurrentHashMap.newKeySet();   // «надгробия»
+    private final Set<String> cancelledKeys = ConcurrentHashMap.newKeySet();
     private final Map<StepType, AtomicInteger> cancelFailures = new ConcurrentHashMap<>();
     private final Map<StepType, AtomicInteger> bookHangs = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> flightFailuresByDirection = new ConcurrentHashMap<>();
 
     @KafkaListener(topics = {Topics.FLIGHT, Topics.HOTEL, Topics.INSURANCE, Topics.TRANSFER},
             groupId = "providers")
     public void onCommand(String payload) {
-        StepCommand c = objectMapper.readValue(payload, StepCommand.class);
-
-        if (c.action() == CommandAction.BOOK && take(bookHangs, c.step())) {
-            log.warn("[{}] SIMULATED HANG key={}", c.step(), c.bookingKey());
-            return;                                           // ответа не будет -> таймаут у оркестратора
+        StepCommand command = objectMapper.readValue(payload, StepCommand.class);
+        if (StepCommand.isV2BookingKey(command.bookingKey())) {
+            StepReply reply = v2Reservations.handle(command, () -> bookV2(command),
+                    id -> cancelProvider(command.step(), id), () -> take(cancelFailures, command.step()));
+            if (reply != null) kafka.send(Topics.REPLIES, command.orderId(), objectMapper.writeValueAsString(reply)).join();
+            return;
         }
-        StepReply reply = c.action() == CommandAction.BOOK ? book(c) : cancel(c);
-        kafka.send(Topics.REPLIES, c.orderId(), objectMapper.writeValueAsString(reply));
+        if (command.action() == CommandAction.BOOK && shouldHang(command)) return;
+        StepReply reply = command.action() == CommandAction.BOOK ? bookLegacy(command) : cancelLegacy(command);
+        kafka.send(Topics.REPLIES, command.orderId(), objectMapper.writeValueAsString(reply));
     }
 
-    private StepReply book(StepCommand c) {
-        if (cancelledKeys.contains(c.bookingKey()))
-            return new StepReply(c.orderId(), c.step(), c.action(), c.bookingKey(), false, null,
-                    "booking key was cancelled");
-        BookingResult r = switch (c.step()) {
-            case FLIGHT -> flight.book(c.trip(), c.bookingKey());
-            case HOTEL -> hotel.book(c.trip(), c.bookingKey());
-            case INSURANCE -> insurance.book(c.trip(), c.bookingKey());
-            case TRANSFER -> transfer.book(c.trip(), c.bookingKey());
+    private BookingResult bookV2(StepCommand command) {
+        if (shouldHang(command)) return null;
+        StepCommand.BookingDetails details = command.booking();
+        String direction = details == null ? null : details.direction();
+        if (command.step() == StepType.FLIGHT && direction != null && take(flightFailuresByDirection, direction)) {
+            return BookingResult.fail("Flight provider unavailable");
+        }
+        log.info("[{}] v2 booking offer={} hotel={} direction={} key={}", command.step(),
+                details == null ? null : details.offerId(), details == null ? null : details.hotelId(),
+                direction, command.bookingKey());
+        return bookProvider(command);
+    }
+
+    private StepReply bookLegacy(StepCommand command) {
+        if (cancelledKeys.contains(command.bookingKey())) {
+            return new StepReply(command.orderId(), command.step(), command.action(), command.bookingKey(),
+                    false, null, "booking key was cancelled");
+        }
+        BookingResult result = bookProvider(command);
+        if (result.success()) keyToBookingId.put(command.bookingKey(), result.bookingId());
+        return new StepReply(command.orderId(), command.step(), command.action(), command.bookingKey(),
+                result.success(), result.bookingId(), result.error());
+    }
+
+    private StepReply cancelLegacy(StepCommand command) {
+        if (command.bookingId() != null && take(cancelFailures, command.step())) {
+            return new StepReply(command.orderId(), command.step(), command.action(), command.bookingKey(),
+                    false, null, "simulated cancel failure");
+        }
+        String id = command.bookingId() != null ? command.bookingId() : keyToBookingId.get(command.bookingKey());
+        if (id != null) cancelProvider(command.step(), id);
+        cancelledKeys.add(command.bookingKey());
+        return new StepReply(command.orderId(), command.step(), command.action(), command.bookingKey(), true, null, null);
+    }
+
+    private BookingResult bookProvider(StepCommand command) {
+        return switch (command.step()) {
+            case FLIGHT -> flight.book(command.trip(), command.bookingKey());
+            case HOTEL -> hotel.book(command.trip(), command.bookingKey());
+            case INSURANCE -> insurance.book(command.trip(), command.bookingKey());
+            case TRANSFER -> transfer.book(command.trip(), command.bookingKey());
         };
-        if (r.success()) keyToBookingId.put(c.bookingKey(), r.bookingId());
-        return new StepReply(c.orderId(), c.step(), c.action(), c.bookingKey(),
-                r.success(), r.bookingId(), r.error());
+    }
+
+    private void cancelProvider(StepType step, String id) {
+        switch (step) {
+            case FLIGHT -> flight.cancel(id);
+            case HOTEL -> hotel.cancel(id);
+            case INSURANCE -> insurance.cancel(id);
+            case TRANSFER -> transfer.cancel(id);
+        }
+    }
+
+    private boolean shouldHang(StepCommand command) {
+        if (!take(bookHangs, command.step())) return false;
+        log.warn("[{}] SIMULATED HANG key={}", command.step(), command.bookingKey());
+        return true;
     }
 
     public void reset() {
@@ -75,33 +122,27 @@ public class ProviderWorker {
         cancelledKeys.clear();
         cancelFailures.clear();
         bookHangs.clear();
+        flightFailuresByDirection.clear();
     }
 
-    private StepReply cancel(StepCommand c) {
-        // сбой имитируем только для «настоящей» компенсации (есть bookingId), не для надгробий
-        if (c.bookingId() != null && take(cancelFailures, c.step()))
-            return new StepReply(c.orderId(), c.step(), c.action(), c.bookingKey(), false, null,
-                    "simulated cancel failure");
-        String id = c.bookingId() != null ? c.bookingId() : keyToBookingId.get(c.bookingKey());
-        if (id != null) {
-            switch (c.step()) {
-                case FLIGHT -> flight.cancel(id);
-                case HOTEL -> hotel.cancel(id);
-                case INSURANCE -> insurance.cancel(id);
-                case TRANSFER -> transfer.cancel(id);
-            }
+    public void failCancel(StepType step, int count) {
+        cancelFailures.computeIfAbsent(step, ignored -> new AtomicInteger()).addAndGet(count);
+    }
+
+    public void hangBook(StepType step, int count) {
+        bookHangs.computeIfAbsent(step, ignored -> new AtomicInteger()).addAndGet(count);
+    }
+
+    public void failFlight(String direction) {
+        flightFailuresByDirection.computeIfAbsent(direction, ignored -> new AtomicInteger()).incrementAndGet();
+    }
+
+    private static <K> boolean take(Map<K, AtomicInteger> counts, K key) {
+        AtomicInteger count = counts.get(key);
+        if (count == null) return false;
+        for (int remaining = count.get(); remaining > 0; remaining = count.get()) {
+            if (count.compareAndSet(remaining, remaining - 1)) return true;
         }
-        cancelledKeys.add(c.bookingKey());
-        return new StepReply(c.orderId(), c.step(), c.action(), c.bookingKey(), true, null, null);
-    }
-
-    public void failCancel(StepType s, int n) { cancelFailures.computeIfAbsent(s, k -> new AtomicInteger()).addAndGet(n); }
-    public void hangBook(StepType s, int n)   { bookHangs.computeIfAbsent(s, k -> new AtomicInteger()).addAndGet(n); }
-
-    private static boolean take(Map<StepType, AtomicInteger> m, StepType s) {
-        AtomicInteger n = m.get(s);
-        if (n == null) return false;
-        for (int v = n.get(); v > 0; v = n.get()) if (n.compareAndSet(v, v - 1)) return true;
         return false;
     }
 }

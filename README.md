@@ -32,8 +32,10 @@
 Требуются Docker и Docker Compose.
 
 ```bash
-docker compose up --build
+docker compose up -d --build --wait
 ```
+
+Compose ждёт, пока оркестратор и провайдеры получат свои разделы Kafka.
 
 | Контейнер   | Назначение                                                   | Адрес                   |
 | ----------- | ------------------------------------------------------------ | ----------------------- |
@@ -58,6 +60,29 @@ curl -s http://localhost:8080/api/trips/by-key/quickstart-1
 ```
 
 Первый ответ приходит сразу со статусом `IN_PROGRESS`, второй (через пару секунд) уже `COMPLETED`.
+
+### Фронтенд и API v2
+
+Фронтенд находится в соседней папке `trips-frontend`. Из каталога бэкенда запустите Compose.
+
+```sh
+docker compose up -d --build --wait trips providers
+```
+
+В папке фронтенда запустите `npm ci` и `npm run dev`. Vite проксирует `/api` на `http://127.0.0.1:8080`. API описан в [Swagger UI](http://127.0.0.1:8080/swagger-ui.html). Данные заказов и Kafka хранятся в именованных томах Compose.
+
+| Метод и путь | Назначение |
+| --- | --- |
+| `GET /api/v2/catalog/flights`, `GET /api/v2/catalog/hotels`, `GET /api/v2/catalog/extras` | Получить тестовый каталог и цены |
+| `POST /api/v2/trips` | Создать заказ на один рейс или перелёт туда и обратно |
+| `GET /api/v2/trips/{id}`, `GET /api/v2/trips/by-key/{key}` | Получить состояние заказа |
+| `PUT /api/v2/trips/{id}/flights/{direction}` | Выбрать другой рейс в направлении, где произошёл отказ |
+| `PUT /api/v2/trips/{id}/hotel` | Выбрать другой отель по `hotelId` или отказаться от проживания, передав `null` |
+| `POST /api/v2/trips/{id}/cancel` | Отменить поездку целиком |
+
+Все изменения v2 принимают заголовок `Idempotency-Key`. Состояние заказа обновляется через GET. При отказе рейса или отеля API возвращает `WAITING_FOR_FLIGHT` или `WAITING_FOR_HOTEL`. Смена подтверждённого отеля обновляет поле `hotelChange`. Сервис бронирует новый отель и перебронирует ранее подтверждённый трансфер. После подтверждения новых броней сервис отменяет старые. Сценарий без отеля возможен на этапе оформления и после бронирования.
+
+Проверить v2 можно командой `node scripts/smoke-v2.mjs`. Она создаёт тестовые заказы и использует имитацию отказов в мок-провайдерах. Для запуска на отдельном стеке передайте `TRIPS_API_TARGET` и `TRIPS_PROVIDER_TARGET`. Опциональная Kafka UI запускается командой `docker compose --profile tools up -d kafka-ui`.
 
 ---
 

@@ -1,7 +1,9 @@
 FROM eclipse-temurin:26-jdk AS build
 WORKDIR /src
-COPY . .
-RUN chmod +x gradlew && ./gradlew bootJar --no-daemon -x test
+COPY gradlew build.gradle settings.gradle ./
+COPY gradle ./gradle
+COPY src ./src
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked sh ./gradlew bootJar --no-daemon -x test
 
 FROM eclipse-temurin:26-jre
 WORKDIR /app

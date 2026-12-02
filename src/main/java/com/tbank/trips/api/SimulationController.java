@@ -6,6 +6,7 @@ import com.tbank.trips.provider.mock.MockFlightProvider;
 import com.tbank.trips.provider.mock.MockHotelProvider;
 import com.tbank.trips.provider.mock.MockInsuranceProvider;
 import com.tbank.trips.provider.mock.MockTransferProvider;
+import com.tbank.trips.v2.BookingApi.Direction;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -29,8 +30,13 @@ public class SimulationController {
 
     @Operation(summary = "Следующее бронирование перелёта упадёт")
     @PostMapping("/flight")
-    void flight() {
-        flight.failNext();
+    void flight(@RequestParam(required = false) String direction) {
+        if (direction == null) {
+            flight.failNext();
+        } else {
+            var flightDirection = Direction.valueOf(direction.toUpperCase(Locale.ROOT));
+            worker.failFlight(flightDirection.name());
+        }
     }
 
     @Operation(summary = "Следующее бронирование отеля упадёт")

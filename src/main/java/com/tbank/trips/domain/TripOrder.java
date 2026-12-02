@@ -6,9 +6,6 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
 
 @Entity
 @Table(name = "trip_order",
@@ -48,8 +45,7 @@ public class TripOrder {
     @Version
     private Long version;
 
-    @Lob
-    @Column(name = "request_json", columnDefinition = "CLOB")
+    @Column(name = "request_json", columnDefinition = "text")
     private String requestJson;
 
     public StepStatus statusOf(StepType s) {
