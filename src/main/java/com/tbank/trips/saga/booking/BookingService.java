@@ -3,6 +3,7 @@ package com.tbank.trips.saga.booking;
 import com.tbank.trips.domain.booking.BookingReceipt;
 import com.tbank.trips.domain.booking.BookingRow;
 import com.tbank.trips.domain.booking.Direction;
+import com.tbank.trips.domain.booking.StepStatus;
 import com.tbank.trips.domain.booking.TripStatus;
 import com.tbank.trips.domain.booking.TripType;
 import com.tbank.trips.dto.booking.CreateTrip;
@@ -75,10 +76,11 @@ public class BookingService {
 
     public TripSnapshot chooseFlight(String id, String key, Direction direction, FlightChoice choice) {
         return write(key, id, "FLIGHT_" + direction, choice, null, trip -> {
-            if (trip.status != TripStatus.WAITING_FOR_FLIGHT || trip.waitingDirection != direction) {
+            boolean outbound = direction == Direction.OUTBOUND;
+            var reservation = outbound ? trip.outbound : trip.inbound;
+            if (trip.status != TripStatus.WAITING_FOR_FLIGHT || reservation.status != StepStatus.FAILED) {
                 throw conflict("Trip is not waiting for a flight in direction " + direction);
             }
-            boolean outbound = direction == Direction.OUTBOUND;
             var offer = catalog.flight(choice.flightId(), outbound ? trip.origin : trip.destination,
                     outbound ? trip.destination : trip.origin,
                     outbound ? trip.departureDate : trip.returnDate, trip.guests);
@@ -94,6 +96,10 @@ public class BookingService {
                 validateStay(trip.hotelStay, offer, trip.returnDate);
             } else if (trip.outbound.confirmed()) {
                 validateConnection(trip.outboundOffer, offer);
+            } else if (catalog.flights(trip.origin, trip.destination, trip.departureDate, trip.guests).stream()
+                    .noneMatch(candidate -> connects(candidate, offer)
+                            && (trip.hotelStay == null || !candidate.arrivalDate().isAfter(trip.hotelStay.checkInDate())))) {
+                throw new IllegalArgumentException("No compatible outbound flight arrives before the selected return departs");
             }
             workflow.reselectFlight(trip, direction, offer);
         });

@@ -58,7 +58,9 @@ import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 import static org.springframework.http.HttpStatus.OK;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 @SpringBootTest(properties = {
@@ -175,6 +177,8 @@ class BookingApiIntegrationTest {
             for (String endpoint : List.of("flight", "hotel", "insurance", "transfer", "{step}/hang", "{step}/cancel")) {
                 assertOperation(paths, SIMULATION + "/" + endpoint, "post", "Simulation", "200");
             }
+            assertOperation(paths, SIMULATION + "/{step}", "delete", "Simulation", "200");
+            assertOperation(paths, SIMULATION + "/{step}", "get", "Simulation", "200");
 
             JsonNode schemas = openApi.path("components").path("schemas");
             assertThat(textValues(schemas.path("CreateTrip").path("required")))
@@ -268,6 +272,67 @@ class BookingApiIntegrationTest {
     class ProviderFailures {
 
         @Test
+        void rejectsNonPositiveSimulationCounts() throws Exception {
+            for (String endpoint : List.of("flight", "hotel", "insurance", "transfer", "hotel/hang", "hotel/cancel")) {
+                api.expect(post(SIMULATION + "/" + endpoint).param("count", "0"), BAD_REQUEST);
+            }
+        }
+
+        @Test
+        void canArmTwoFlightAndTwoHotelRejectionsBeforeTheSameBooking() throws Exception {
+            api.expect(post(SIMULATION + "/flight").param("direction", "RETURN").param("count", "2"), OK);
+            api.simulateFailure("hotel");
+            api.simulateFailure("hotel");
+            TripSnapshot started = api.create(withStay(TripType.ROUND_TRIP));
+            TripSnapshot failedFlight = api.awaitStatus(started.id(), TripStatus.WAITING_FOR_FLIGHT);
+            assertThat(failedFlight.waitingDirection()).isEqualTo(Direction.RETURN);
+            assertConfirmedFlight(failedFlight, Direction.OUTBOUND, outbound);
+
+            api.chooseFlight(started.id(), Direction.RETURN, alternativeReturn.id());
+            TripSnapshot nextFlight = api.awaitStatus(started.id(), TripStatus.WAITING_FOR_FLIGHT);
+            assertThat(nextFlight.waitingDirection()).isEqualTo(Direction.RETURN);
+            assertThat(flight(nextFlight, Direction.RETURN).id()).isEqualTo(alternativeReturn.id());
+            api.chooseFlight(started.id(), Direction.RETURN, inbound.id());
+
+            TripSnapshot failedHotel = api.awaitStatus(started.id(), TripStatus.WAITING_FOR_HOTEL);
+            assertThat(failedHotel.hotel().status()).isEqualTo(StepStatus.FAILED);
+            api.chooseHotel(started.id(), alternativeHotel.id(), newKey());
+            TripSnapshot nextHotel = api.awaitStatus(started.id(), TripStatus.WAITING_FOR_HOTEL);
+            assertThat(nextHotel.hotel().id()).isEqualTo(alternativeHotel.id());
+            api.chooseHotel(started.id(), alternativeHotel.id(), newKey());
+
+            TripSnapshot finished = api.awaitStatus(started.id(), TripStatus.COMPLETED);
+            assertThat(finished.hotel().status()).isEqualTo(StepStatus.SUCCESS);
+            assertThat(flight(finished, Direction.OUTBOUND)).isEqualTo(flight(failedFlight, Direction.OUTBOUND));
+        }
+
+        @Test
+        void canReplaceTheReturnFirstWhenBothFlightsFail() throws Exception {
+            List<FlightOffer> sameDayReturns = api.flights(DESTINATION, ORIGIN, departure, GUESTS);
+            FlightOffer originalReturn = sameDayReturns.get(1);
+            FlightOffer replacementReturn = sameDayReturns.get(2);
+            api.expect(post(SIMULATION + "/flight").param("count", "2"), OK);
+            TripSnapshot started = api.create(new CreateTrip(TripType.ROUND_TRIP, ORIGIN, DESTINATION,
+                    departure, departure, GUESTS, outbound.id(), originalReturn.id(), null, false, false));
+            TripSnapshot waiting = api.awaitStatus(started.id(), TripStatus.WAITING_FOR_FLIGHT);
+            assertThat(flight(waiting, Direction.OUTBOUND).status()).isEqualTo(StepStatus.FAILED);
+            assertThat(flight(waiting, Direction.RETURN).status()).isEqualTo(StepStatus.FAILED);
+
+            api.expect(api.chooseFlightRequest(started.id(), Direction.RETURN, sameDayReturns.getFirst().id()),
+                    BAD_REQUEST);
+            api.chooseFlight(started.id(), Direction.RETURN, replacementReturn.id());
+
+            TripSnapshot remaining = api.awaitStatus(started.id(), TripStatus.WAITING_FOR_FLIGHT);
+            assertThat(flight(remaining, Direction.OUTBOUND).status()).isEqualTo(StepStatus.FAILED);
+            assertConfirmedFlight(remaining, Direction.RETURN, replacementReturn);
+            api.chooseFlight(started.id(), Direction.OUTBOUND, outbound.id());
+
+            TripSnapshot confirmed = api.awaitStatus(started.id(), TripStatus.COMPLETED);
+            assertConfirmedFlight(confirmed, Direction.OUTBOUND, outbound);
+            assertThat(flight(confirmed, Direction.RETURN)).isEqualTo(flight(remaining, Direction.RETURN));
+        }
+
+        @Test
         void replacesAFailedReturnWithoutRebookingTheOutbound() throws Exception {
             api.simulateFlightFailure(Direction.RETURN);
             TripSnapshot created = api.create(request(TripType.ROUND_TRIP, null, false, false));
@@ -319,6 +384,65 @@ class BookingApiIntegrationTest {
             assertThat(confirmed.insurance().status()).isEqualTo(StepStatus.SUCCESS);
             assertThat(flight(confirmed, Direction.OUTBOUND)).isEqualTo(flight(waiting, Direction.OUTBOUND));
             assertThat(confirmed.totalPrice()).isEqualTo(outbound.price() + extras.insurance());
+        }
+
+        @Test
+        void hangsOnlyTheSelectedFlightDirection() throws Exception {
+            api.expect(post(SIMULATION + "/hotel/hang").param("direction", "RETURN"), BAD_REQUEST);
+            api.expect(post(SIMULATION + "/flight/hang").param("direction", "RETURN"), OK);
+            TripSnapshot started = api.create(request(TripType.ROUND_TRIP, null, false, false));
+
+            TripSnapshot waiting = api.awaitStatus(started.id(), TripStatus.WAITING_FOR_FLIGHT);
+            assertThat(waiting.waitingDirection()).isEqualTo(Direction.RETURN);
+            assertThat(waiting.failureReason()).contains("provider timed out");
+            assertConfirmedFlight(waiting, Direction.OUTBOUND, outbound);
+        }
+
+        @Test
+        void clearsAllPendingFailuresForOneDirection() throws Exception {
+            var outboundSimulation = get(SIMULATION + "/flight").param("direction", "OUTBOUND");
+            var returnSimulation = get(SIMULATION + "/flight").param("direction", "RETURN");
+            assertThat(json.readTree(api.expect(returnSimulation, OK).getResponse().getContentAsByteArray())
+                    .path("active").asBoolean()).isFalse();
+            api.simulateFlightFailure(Direction.OUTBOUND);
+            api.simulateFlightFailure(Direction.RETURN);
+            api.expect(post(SIMULATION + "/flight/hang").param("direction", "RETURN"), OK);
+            api.expect(post(SIMULATION + "/flight/cancel").param("direction", "RETURN").param("count", "3"), OK);
+            api.expect(delete(SIMULATION + "/hotel").param("direction", "RETURN"), BAD_REQUEST);
+            assertThat(json.readTree(api.expect(returnSimulation, OK).getResponse().getContentAsByteArray())
+                    .path("active").asBoolean()).isTrue();
+
+            var clearReturn = delete(SIMULATION + "/flight").param("direction", "RETURN");
+            api.expect(clearReturn, OK);
+            api.expect(clearReturn, OK);
+            assertThat(json.readTree(api.expect(returnSimulation, OK).getResponse().getContentAsByteArray())
+                    .path("active").asBoolean()).isFalse();
+            assertThat(json.readTree(api.expect(outboundSimulation, OK).getResponse().getContentAsByteArray())
+                    .path("active").asBoolean()).isTrue();
+
+            TripSnapshot started = api.create(request(TripType.ROUND_TRIP, null, false, false));
+            TripSnapshot waiting = api.awaitStatus(started.id(), TripStatus.WAITING_FOR_FLIGHT);
+            assertThat(waiting.waitingDirection()).isEqualTo(Direction.OUTBOUND);
+            assertConfirmedFlight(waiting, Direction.RETURN, inbound);
+            assertThat(json.readTree(api.expect(outboundSimulation, OK).getResponse().getContentAsByteArray())
+                    .path("active").asBoolean()).isFalse();
+            api.chooseFlight(started.id(), Direction.OUTBOUND, outbound.id());
+            api.awaitStatus(started.id(), TripStatus.COMPLETED);
+
+            api.cancel(started.id(), newKey());
+            api.awaitStatus(started.id(), TripStatus.CANCELLED);
+        }
+
+        @Test
+        void failsCancellationOnlyForTheSelectedFlightDirection() throws Exception {
+            TripSnapshot booked = api.createConfirmed(request(TripType.ROUND_TRIP, null, false, false));
+            api.expect(post(SIMULATION + "/flight/cancel").param("direction", "OUTBOUND").param("count", "3"), OK);
+
+            api.cancel(booked.id(), newKey());
+
+            TripSnapshot failed = api.awaitStatus(booked.id(), TripStatus.COMPENSATION_FAILED);
+            assertThat(flight(failed, Direction.RETURN).status()).isEqualTo(StepStatus.CANCELLED);
+            assertConfirmedFlight(failed, Direction.OUTBOUND, outbound);
         }
 
         @Test

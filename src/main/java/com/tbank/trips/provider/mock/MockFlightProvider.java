@@ -10,23 +10,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Component
 @Profile({"providers", "embedded"})
 public class MockFlightProvider implements FlightProvider {
 
-    private final AtomicBoolean failNext = new AtomicBoolean(false);
     private final Map<String, BookingResult> byIdemKey = new ConcurrentHashMap<>();
     private final Set<String> active = ConcurrentHashMap.newKeySet();
 
     @Override
     public BookingResult book(String idempotencyKey) {
-        if (failNext.compareAndSet(true, false)) {
-            log.warn("[FLIGHT] simulated failure for key={}", idempotencyKey);
-            return BookingResult.fail("Flight provider unavailable");
-        }
         return byIdemKey.computeIfAbsent(idempotencyKey, k -> {
             String id = "FL-" + UUID.randomUUID();
             active.add(id);
@@ -42,10 +36,7 @@ public class MockFlightProvider implements FlightProvider {
         }
     }
 
-    public void failNext() { failNext.set(true); }
-
     public void reset() {
-        failNext.set(false);
         byIdemKey.clear();
         active.clear();
     }

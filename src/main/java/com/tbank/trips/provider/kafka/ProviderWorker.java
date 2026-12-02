@@ -17,9 +17,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
 @Component
@@ -35,9 +34,11 @@ public class ProviderWorker {
     private final ObjectMapper objectMapper;
     private final ProviderReservations reservations;
 
-    private final Map<StepType, AtomicInteger> cancelFailures = new ConcurrentHashMap<>();
-    private final Map<StepType, AtomicInteger> bookHangs = new ConcurrentHashMap<>();
-    private final Map<String, AtomicInteger> flightFailuresByDirection = new ConcurrentHashMap<>();
+    private record SimulationTarget(StepType step, String direction) {}
+
+    private final Map<SimulationTarget, Integer> bookFailures = new HashMap<>();
+    private final Map<SimulationTarget, Integer> cancelFailures = new HashMap<>();
+    private final Map<SimulationTarget, Integer> bookHangs = new HashMap<>();
 
     @KafkaListener(topics = {Topics.FLIGHT, Topics.HOTEL, Topics.INSURANCE, Topics.TRANSFER},
             groupId = "providers")
@@ -46,7 +47,7 @@ public class ProviderWorker {
         if (!StepCommand.isV2BookingKey(command.bookingKey())) return;
 
         StepReply reply = reservations.handle(command, () -> book(command),
-                id -> cancelProvider(command.step(), id), () -> take(cancelFailures, command.step()));
+                id -> cancelProvider(command.step(), id), () -> take(cancelFailures, command));
         if (reply != null) {
             kafka.send(Topics.REPLIES, command.orderId(), objectMapper.writeValueAsString(reply)).join();
         }
@@ -56,8 +57,14 @@ public class ProviderWorker {
         if (shouldHang(command)) return null;
         StepCommand.BookingDetails details = command.booking();
         String direction = details == null ? null : details.direction();
-        if (command.step() == StepType.FLIGHT && direction != null && take(flightFailuresByDirection, direction)) {
-            return BookingResult.fail("Flight provider unavailable");
+        if (take(bookFailures, command)) {
+            log.warn("[{}] simulated failure for key={}", command.step(), command.bookingKey());
+            return BookingResult.fail(switch (command.step()) {
+                case FLIGHT -> "Flight provider unavailable";
+                case HOTEL -> "Hotel provider unavailable";
+                case INSURANCE -> "Insurance provider unavailable";
+                case TRANSFER -> "Transfer provider unavailable";
+            });
         }
         log.info("[{}] booking offer={} hotel={} direction={} key={}", command.step(),
                 details == null ? null : details.offerId(), details == null ? null : details.hotelId(),
@@ -84,35 +91,70 @@ public class ProviderWorker {
     }
 
     private boolean shouldHang(StepCommand command) {
-        if (!take(bookHangs, command.step())) return false;
+        if (!take(bookHangs, command)) return false;
         log.warn("[{}] SIMULATED HANG key={}", command.step(), command.bookingKey());
         return true;
     }
 
-    public void reset() {
+    public synchronized void reset() {
+        bookFailures.clear();
         cancelFailures.clear();
         bookHangs.clear();
-        flightFailuresByDirection.clear();
     }
 
-    public void failCancel(StepType step, int count) {
-        cancelFailures.computeIfAbsent(step, ignored -> new AtomicInteger()).addAndGet(count);
+    public synchronized void clearSimulation(StepType step, String direction) {
+        var target = new SimulationTarget(step, direction);
+        bookFailures.remove(target);
+        cancelFailures.remove(target);
+        bookHangs.remove(target);
     }
 
-    public void hangBook(StepType step, int count) {
-        bookHangs.computeIfAbsent(step, ignored -> new AtomicInteger()).addAndGet(count);
+    public synchronized boolean hasPendingSimulation(StepType step, String direction) {
+        var target = new SimulationTarget(step, direction);
+        return bookFailures.containsKey(target) || cancelFailures.containsKey(target) || bookHangs.containsKey(target);
     }
 
-    public void failFlight(String direction) {
-        flightFailuresByDirection.computeIfAbsent(direction, ignored -> new AtomicInteger()).incrementAndGet();
+    public void failBook(StepType step, String direction, int count) {
+        addFailures(bookFailures, new SimulationTarget(step, direction), count);
     }
 
-    private static <K> boolean take(Map<K, AtomicInteger> counts, K key) {
-        AtomicInteger count = counts.get(key);
-        if (count == null) return false;
-        for (int remaining = count.get(); remaining > 0; remaining = count.get()) {
-            if (count.compareAndSet(remaining, remaining - 1)) return true;
+    public void failCancel(StepType step, String direction, int count) {
+        addFailures(cancelFailures, new SimulationTarget(step, direction), count);
+    }
+
+    public void hangBook(StepType step, String direction, int count) {
+        addFailures(bookHangs, new SimulationTarget(step, direction), count);
+    }
+
+    private synchronized void addFailures(Map<SimulationTarget, Integer> counts, SimulationTarget target, int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("Число попыток должно быть больше нуля.");
         }
-        return false;
+        counts.merge(target, count, (pending, added) -> {
+            if (pending > Integer.MAX_VALUE - added) {
+                throw new IllegalArgumentException("Слишком много попыток уже запланировано.");
+            }
+            return pending + added;
+        });
+    }
+
+    private synchronized boolean take(Map<SimulationTarget, Integer> counts, StepCommand command) {
+        StepType step = command.step();
+        if (step == StepType.FLIGHT && command.booking() != null && command.booking().direction() != null
+                && consume(counts, new SimulationTarget(step, command.booking().direction()))) {
+            return true;
+        }
+        return consume(counts, new SimulationTarget(step, null));
+    }
+
+    private static boolean consume(Map<SimulationTarget, Integer> counts, SimulationTarget target) {
+        Integer remaining = counts.get(target);
+        if (remaining == null) return false;
+        if (remaining == 1) {
+            counts.remove(target);
+        } else {
+            counts.put(target, remaining - 1);
+        }
+        return true;
     }
 }

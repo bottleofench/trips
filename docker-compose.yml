@@ -1,4 +1,4 @@
-name: trips-backend-vibecode
+name: trips-backend
 
 x-postgres-settings: &postgres-settings
   SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/trips

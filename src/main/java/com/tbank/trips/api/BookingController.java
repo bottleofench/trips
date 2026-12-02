@@ -69,7 +69,7 @@ public class BookingController {
     }
 
     @Operation(summary = "Выбрать другой рейс",
-            description = "Применяется к направлению waitingDirection в заказе со статусом WAITING_FOR_FLIGHT.")
+            description = "В заказе со статусом WAITING_FOR_FLIGHT можно заменить любой рейс со статусом FAILED.")
     @ApiResponse(responseCode = "202", description = "Выбор принят")
     @ApiResponse(responseCode = "400", description = "Вариант рейса не подходит для заказа", content = @Content)
     @ApiResponse(responseCode = "404", description = "Заказ не найден", content = @Content)
