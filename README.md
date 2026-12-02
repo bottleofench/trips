@@ -6,7 +6,7 @@ Spring Boot сервис оформляет поездку из рейсов, о
 
 ## Запуск
 
-Для запуска через Docker нужны работающие Docker Engine или Docker Desktop, Buildx и Docker Compose. Общий запуск с фронтом использует `include` и требует Compose 2.20.3 или новее. Первая сборка скачивает образы и зависимости. Для запуска через Compose Java и Node.js на хосте не требуются. [Требования `include` в документации Docker](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/)
+Для запуска через Docker нужны работающие Docker Engine или Docker Desktop, Buildx и Docker Compose с флагом `--wait`. Первая сборка скачивает образы и зависимости. Для запуска через Compose Java и Node.js на хосте не требуются.
 
 ### Бэкенд отдельно
 
@@ -32,31 +32,19 @@ docker compose logs --tail=100 trips providers
 docker compose --profile tools up -d --wait kafka-ui
 ```
 
-Порты на хосте меняются через `TRIPS_API_PORT`, `TRIPS_PROVIDER_PORT` и `TRIPS_KAFKA_PORT`. Имя образа можно задать через `TRIPS_IMAGE`. Если порт 8080 занят, используйте, например, `TRIPS_API_PORT=18080 docker compose up -d --build --wait`. Для следующих запусков и обращений к API используйте те же значения. [Конфигурация Compose](docker-compose.yml)
+Порты на хосте меняются через `TRIPS_API_PORT`, `TRIPS_PROVIDER_PORT` и `TRIPS_KAFKA_PORT`. Имя образа можно задать через `TRIPS_IMAGE`. Если API-порт `8080` занят, используйте, например, `TRIPS_API_PORT=18080 docker compose up -d --build --wait`. Для следующих запусков и обращений к API используйте те же значения. [Конфигурация Compose](docker-compose.yml)
 
 `docker compose down` останавливает стек и сохраняет тома `postgres-data` и `kafka-data`. `docker compose down -v` удаляет данные PostgreSQL и сообщения Kafka этого проекта. Если включали Kafka UI, добавьте `--profile tools` перед `down`.
 
-### Бэкенд и фронтенд вместе
+### Запуск фронтенда
 
-Скачайте репозитории в соседние папки. Имя `trips-backend-vibecode` входит в путь к Compose-файлу бэка.
+Из папки фронтенда выполните ту же команду `docker compose up -d --build --wait`. Фронтенд и бэкенд управляются отдельными Compose-проектами. Их можно хранить в любых папках и запускать в любом порядке.
 
-```text
-папка-проекта/
-├── trips-backend-vibecode/
-└── trips-frontend/
-```
-
-Команда совместного запуска из папки `trips-frontend`.
-
-```sh
-docker compose up -d --build --wait
-```
-
-Откройте [фронтенд на порту 3000](http://127.0.0.1:3000/). Nginx передаёт `/api/v2/*` в `http://trips:8080` внутри сети Compose. Для другого порта фронтенда задайте `TRIPS_FRONTEND_PORT`. Например, `curl -fsS http://127.0.0.1:3000/api/v2/catalog/extras` проверяет весь путь от Nginx до бэка.
+Откройте [фронтенд на порту 3000](http://127.0.0.1:3000/). Nginx передаёт `/api/v2/*` в `http://trips-api:8080` через общую сеть `trips-link`. Любой из двух проектов создаёт сеть первым. Предупреждение Compose о сети, созданной другим проектом, не мешает запуску. `curl -fsS http://127.0.0.1:3000/api/v2/catalog/extras` проверяет весь путь от Nginx до бэка.
 
 ### Локальная разработка
 
-- **Фронт через Vite.** Установите Node.js 22.12 или новее в поддерживаемой ветке. Поднимите бэкенд через Compose в его папке. В папке фронта выполните `npm ci` и `npm run dev`, затем откройте [Vite на 5173](http://127.0.0.1:5173/). Vite отправляет `/api/v2` на `http://127.0.0.1:8080`. Для другого адреса передайте `TRIPS_API_TARGET`, например `TRIPS_API_TARGET=http://127.0.0.1:18080 npm run dev`.
+- **Фронт через Vite.** Установите Node.js 22.12 или новее в поддерживаемой ветке. Поднимите бэкенд через Compose в его папке. В папке фронта выполните `npm ci` и `npm run dev`, затем откройте [Vite на 5173](http://127.0.0.1:5173/). Vite отправляет `/api/v2` на `http://127.0.0.1:8080`. Для другого порта передайте `TRIPS_API_TARGET`, например `TRIPS_API_TARGET=http://127.0.0.1:18080 npm run dev`.
 - **Java и моки в одном процессе.** Установите JDK 26. Из папки бэкенда запустите брокер и приложение с профилем `embedded`.
 
 ```sh
@@ -69,8 +57,8 @@ SPRING_PROFILES_ACTIVE=embedded bash gradlew bootRun
 ### Диагностика запуска
 
 - Проверьте `docker compose ps` и `/internal/ready` на портах `8080` и `8081`. Если сервис не готов, посмотрите `docker compose logs --tail=100 trips providers kafka postgres`.
-- Если `GET /api/v2/catalog/extras` отвечает напрямую на `8080`, а фронтенд возвращает `502` после отдельного перезапуска бэка, перезапустите Nginx командой `docker compose restart frontend` из `trips-frontend`. Swagger и админские ручки открываются по прямым адресам сервисов.
-- Если Docker сообщает `all predefined address pools have been fully subnetted`, ему нужна свободная подсеть для сети проекта. При занятом порте задайте другой опубликованный порт через соответствующую переменную Compose.
+- Если `GET /api/v2/catalog/extras` отвечает напрямую на `8080`, сравните результат с запросом через `3000`. После запуска или перезапуска бэкенда повторите запрос, чтобы Nginx заново разрешил адрес. Swagger и админские ручки открываются по прямым адресам сервисов.
+- По умолчанию общая сеть `trips-link` использует `192.168.246.0/28`, сеть бэкенда — `192.168.246.16/28`. При конфликте подсетей выберите свободные через `TRIPS_LINK_SUBNET` и `TRIPS_BACKEND_SUBNET`. Для общей сети укажите одинаковые `TRIPS_LINK_NETWORK` и `TRIPS_LINK_SUBNET` в обоих проектах. При смене подсети остановите оба проекта через `docker compose down`, чтобы Compose пересоздал сеть. При занятом порте укажите другой опубликованный порт через соответствующую переменную Compose.
 
 ## HTTP API
 

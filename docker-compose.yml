@@ -1,3 +1,5 @@
+name: trips-backend-vibecode
+
 x-postgres-settings: &postgres-settings
   SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/trips
   SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
@@ -68,6 +70,10 @@ services:
       SPRING_JPA_HIBERNATE_DDL_AUTO: update
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     ports: ["127.0.0.1:${TRIPS_API_PORT:-8080}:8080"]
+    networks:
+      default:
+      link:
+        aliases: [trips-api]
     healthcheck: *service-healthcheck
 
   providers:
@@ -93,6 +99,17 @@ services:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
     ports: ["127.0.0.1:8090:8080"]
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${TRIPS_BACKEND_SUBNET:-192.168.246.16/28}
+  link:
+    name: ${TRIPS_LINK_NETWORK:-trips-link}
+    ipam:
+      config:
+        - subnet: ${TRIPS_LINK_SUBNET:-192.168.246.0/28}
 
 volumes:
   kafka-data:
