@@ -34,8 +34,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 final class BookingApiClient {
 
-    static final String TRIPS = "/api/v2/trips";
-    static final String CATALOG = "/api/v2/catalog";
+    static final String TRIPS = "/api/trips";
+    static final String CATALOG = "/api/catalog";
     static final String SIMULATION = "/api/admin/simulate-fail";
     static final String IDEMPOTENCY_KEY = "Idempotency-Key";
 

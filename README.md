@@ -40,11 +40,11 @@ docker compose --profile tools up -d --wait kafka-ui
 
 Из папки фронтенда выполните ту же команду `docker compose up -d --build --wait`. Фронтенд и бэкенд управляются отдельными Compose-проектами. Их можно хранить в любых папках и запускать в любом порядке.
 
-Откройте [фронтенд на порту 3000](http://127.0.0.1:3000/). Nginx передаёт `/api/v2/*` в `http://trips-api:8080` через общую сеть `trips-link`. Любой из двух проектов создаёт сеть первым. Предупреждение Compose о сети, созданной другим проектом, не мешает запуску. `curl -fsS http://127.0.0.1:3000/api/v2/catalog/extras` проверяет весь путь от Nginx до бэка.
+Фронтенд открывается на порту `3000`. Через общую сеть `trips-link` Nginx направляет каталог и заказы на `http://trips-api:8080`, а `/api/admin/simulate-fail/*` на `http://trips-providers:8081`. Адреса задаются на фронтенде через `TRIPS_API_TARGET` и `TRIPS_PROVIDER_TARGET`. Сеть создаёт проект, запущенный первым. При запуске второго Compose может вывести предупреждение о владельце сети. [Открыть фронтенд](http://127.0.0.1:3000/)
 
 ### Локальная разработка
 
-- **Фронт через Vite.** Установите Node.js 22.12 или новее в поддерживаемой ветке. Поднимите бэкенд через Compose в его папке. В папке фронта выполните `npm ci` и `npm run dev`, затем откройте [Vite на 5173](http://127.0.0.1:5173/). Vite отправляет `/api/v2` на `http://127.0.0.1:8080`. Для другого порта передайте `TRIPS_API_TARGET`, например `TRIPS_API_TARGET=http://127.0.0.1:18080 npm run dev`.
+- **Фронт через Vite.** Используйте Node.js 22.12 или новее в поддерживаемой LTS-ветке. Поднимите бэкенд через Compose. В папке фронта выполните `npm ci` и `npm run dev`. По умолчанию каталог и заказы идут на `http://127.0.0.1:8080`, симуляции на `http://127.0.0.1:8081`. Для других адресов задайте `TRIPS_API_TARGET` и `TRIPS_PROVIDER_TARGET`. [Vite на 5173](http://127.0.0.1:5173/)
 - **Java и моки в одном процессе.** Установите JDK 26. Из папки бэкенда запустите брокер и приложение с профилем `embedded`.
 
 ```sh
@@ -52,12 +52,12 @@ docker compose up -d --wait kafka
 SPRING_PROFILES_ACTIVE=embedded bash gradlew bootRun
 ```
 
-По умолчанию `application.yml` подключает Kafka на `localhost:29092` и H2 в памяти с `ddl-auto=create-drop`. Если вы поменяли `TRIPS_KAFKA_PORT`, укажите тот же адрес брокера в `SPRING_KAFKA_BOOTSTRAP_SERVERS` при запуске Java. Профиль `embedded` регистрирует HTTP API, оркестратор и моки в одном процессе на порту 8080. Обычный профиль запускает оркестратор. Профиль `providers` в Docker запускает моки и симуляции на `8081`. [Настройки Spring](src/main/resources/application.yml)
+По умолчанию `application.yml` подключает Kafka на `localhost:29092` и H2 в памяти с `ddl-auto=create-drop`. Если вы поменяли `TRIPS_KAFKA_PORT`, укажите адрес брокера в `SPRING_KAFKA_BOOTSTRAP_SERVERS` при запуске Java. Профиль `embedded` запускает HTTP API, оркестратор и моки в одном процессе на `8080`. Для фронта в этом режиме используйте `TRIPS_PROVIDER_TARGET=http://127.0.0.1:8080 npm run dev`. В Compose сервис `trips` запускает оркестратор, а сервис `providers` запускает моки и симуляции на `8081`. [Настройки Spring](src/main/resources/application.yml)
 
 ### Диагностика запуска
 
 - Проверьте `docker compose ps` и `/internal/ready` на портах `8080` и `8081`. Если сервис не готов, посмотрите `docker compose logs --tail=100 trips providers kafka postgres`.
-- Если `GET /api/v2/catalog/extras` отвечает напрямую на `8080`, сравните результат с запросом через `3000`. После запуска или перезапуска бэкенда повторите запрос, чтобы Nginx заново разрешил адрес. Swagger и админские ручки открываются по прямым адресам сервисов.
+- Готовность фронтенда в Compose проверяет ответ Nginx на `/`. Для проверки обеих связей запросите `/api/catalog/extras` и `/api/admin/simulate-fail/flight?direction=OUTBOUND` через порт `3000`. Сравните с ответами напрямую на `8080` и `8081`. После перезапуска бэкенда повторите запрос, чтобы Nginx заново разрешил адрес. Swagger открывается по прямым адресам сервисов.
 - По умолчанию общая сеть `trips-link` использует `192.168.246.0/28`, сеть бэкенда — `192.168.246.16/28`. При конфликте подсетей выберите свободные через `TRIPS_LINK_SUBNET` и `TRIPS_BACKEND_SUBNET`. Для общей сети укажите одинаковые `TRIPS_LINK_NETWORK` и `TRIPS_LINK_SUBNET` в обоих проектах. При смене подсети остановите оба проекта через `docker compose down`, чтобы Compose пересоздал сеть. При занятом порте укажите другой опубликованный порт через соответствующую переменную Compose.
 
 ## HTTP API
@@ -76,17 +76,17 @@ SPRING_PROFILES_ACTIVE=embedded bash gradlew bootRun
 
 | Метод и путь | Параметры или тело | Успех |
 | --- | --- | --- |
-| `GET /api/v2/catalog/flights` | `origin`, `destination`, `date`, `guests=1` | `200`, массив `FlightOffer` |
-| `GET /api/v2/catalog/hotels` | `destination`, `checkInDate`, `checkOutDate`, `guests=1` | `200`, массив `HotelOffer` |
-| `GET /api/v2/catalog/extras` | Без параметров | `200`, `Extras` |
-| `POST /api/v2/trips` | `CreateTrip` | `202`, `TripSnapshot` |
-| `GET /api/v2/trips/{id}` | ID заказа | `200`, `TripSnapshot` |
-| `GET /api/v2/trips/by-key/{key}` | Ключ создания заказа | `200`, `TripSnapshot` |
-| `PUT /api/v2/trips/{id}/flights/{direction}` | `OUTBOUND` или `RETURN`, тело `{"flightId":"…"}` | `202`, `TripSnapshot` |
-| `PUT /api/v2/trips/{id}/hotel` | `{"hotelId":"…"}` или `{"hotelId":null}` | `202`, `TripSnapshot` |
-| `POST /api/v2/trips/{id}/cancel` | ID заказа, тело отсутствует | `202`, `TripSnapshot` |
+| `GET /api/catalog/flights` | `origin`, `destination`, `date`, `guests=1` | `200`, массив `FlightOffer` |
+| `GET /api/catalog/hotels` | `destination`, `checkInDate`, `checkOutDate`, `guests=1` | `200`, массив `HotelOffer` |
+| `GET /api/catalog/extras` | Без параметров | `200`, `Extras` |
+| `POST /api/trips` | `CreateTrip` | `202`, `TripSnapshot` |
+| `GET /api/trips/{id}` | ID заказа | `200`, `TripSnapshot` |
+| `GET /api/trips/by-key/{key}` | Ключ создания заказа | `200`, `TripSnapshot` |
+| `PUT /api/trips/{id}/flights/{direction}` | `OUTBOUND` или `RETURN`, тело `{"flightId":"…"}` | `202`, `TripSnapshot` |
+| `PUT /api/trips/{id}/hotel` | `{"hotelId":"…"}` или `{"hotelId":null}` | `202`, `TripSnapshot` |
+| `POST /api/trips/{id}/cancel` | ID заказа, тело отсутствует | `202`, `TripSnapshot` |
 
-`202 Accepted` подтверждает приём команды. Итоговое состояние приходит в следующих `GET /api/v2/trips/{id}`. Поиск по ключу создания позволяет восстановить ID заказа, если ответ на создание потерялся.
+`202 Accepted` подтверждает приём команды. Итоговое состояние приходит в следующих `GET /api/trips/{id}`. Поиск по ключу создания позволяет восстановить ID заказа, если ответ на создание потерялся.
 
 ### Схемы каталога и создания заказа
 
@@ -111,16 +111,16 @@ SPRING_PROFILES_ACTIVE=embedded bash gradlew bootRun
 | --- | --- |
 | `id`, `idempotencyKey` | ID заказа и ключ его создания |
 | `tripType`, `origin`, `destination`, `departureDate`, `returnDate`, `guests` | Параметры поездки |
-| `status`, `waitingDirection`, `failureReason`, `updatedAt` | Состояние заказа, первое направление с отказом, причина сбоя и время обновления UTC |
+| `status`, `waitingDirection`, `failureReason`, `updatedAt` | Состояние заказа, направление с отказом (`OUTBOUND` при двух отказах), причина сбоя и время обновления UTC |
 | `flights` | Данные предложения на каждое выбранное направление плюс `direction`, `status`, `bookingId` |
 | `hotel` | Данные выбранного отеля плюс `checkInDate`, `checkOutDate`, `status`, `bookingId`. Без выбранного отеля значение `null` |
-| `hotelStay` | Пара `checkInDate` и `checkOutDate`, если даты сохранялись при создании |
+| `hotelStay` | Пара `checkInDate` и `checkOutDate`, если даты заданы при создании. Сохраняется после отказа от проживания |
 | `insurance`, `transfer` | Объекты с `status`, `bookingId`, `price` |
 | `hotelChange` | `id`, `status`, `phase`, `hotelId`, `failureReason` последней операции смены или снятия отеля. До первой операции значение `null` |
 | `operationId` | ID операции смены или снятия отеля в ответе на соответствующую команду и её повтор. Поле опускается, когда ID отсутствует |
 | `totalPrice`, `currency` | Сумма шагов в состояниях `PENDING` и `SUCCESS`, валюта `RUB` |
 
-Состояния отдельной брони `PENDING`, `SUCCESS`, `FAILED`, `CANCELLED`, `NOT_REQUESTED`. Поле `bookingId` содержит номер, выданный провайдером. ID предложения берётся из каталога. [DTO бронирования](src/main/java/com/tbank/trips/dto/booking/)
+Состояния отдельной брони `PENDING`, `SUCCESS`, `FAILED`, `CANCELLED`, `NOT_REQUESTED`. Поле `bookingId` содержит выданный провайдером номер или `null`. Номер может сохраняться после отмены. ID предложения берётся из каталога. [DTO бронирования](src/main/java/com/tbank/trips/dto/booking/)
 
 ### Идемпотентность и ошибки
 
@@ -142,7 +142,7 @@ SPRING_PROFILES_ACTIVE=embedded bash gradlew bootRun
 api="${TRIPS_API_TARGET:-http://127.0.0.1:8080}"
 day=2030-01-15
 key="readme-$(date +%s)-$$"
-flight_id=$(curl -fsS --get "$api/api/v2/catalog/flights" \
+flight_id=$(curl -fsS --get "$api/api/catalog/flights" \
   --data-urlencode origin=OMS --data-urlencode destination=MOW \
   --data-urlencode "date=$day" --data-urlencode guests=1 | jq -er '.[0].id')
 
@@ -150,25 +150,25 @@ jq -n --arg day "$day" --arg flight "$flight_id" '{
   tripType: "ONE_WAY", origin: "OMS", destination: "MOW",
   departureDate: $day, guests: 1, outboundFlightId: $flight,
   withInsurance: false, withTransfer: false
-}' | curl -fsS -X POST "$api/api/v2/trips" \
+}' | curl -fsS -X POST "$api/api/trips" \
   -H 'Content-Type: application/json' -H "Idempotency-Key: $key" \
   --data-binary @- | jq '{id, status, totalPrice}'
 
-curl -fsS "$api/api/v2/trips/by-key/$key" | jq '{id, status, flights}'
+curl -fsS "$api/api/trips/by-key/$key" | jq '{id, status, flights}'
 ```
 
 Повторите последний `GET`, чтобы увидеть `COMPLETED` и номер брони. Для отмены используйте ID заказа из ответа и новый ключ.
 
 ```sh
-order_id=$(curl -fsS "$api/api/v2/trips/by-key/$key" | jq -er '.id')
-curl -fsS -X POST "$api/api/v2/trips/$order_id/cancel" \
+order_id=$(curl -fsS "$api/api/trips/by-key/$key" | jq -er '.id')
+curl -fsS -X POST "$api/api/trips/$order_id/cancel" \
   -H "Idempotency-Key: ${key}-cancel" | jq '{id, status}'
-curl -fsS "$api/api/v2/trips/$order_id" | jq '{id, status, failureReason}'
+curl -fsS "$api/api/trips/$order_id" | jq '{id, status, failureReason}'
 ```
 
 ### Поездка туда и обратно с отелем
 
-Пример тела `POST /api/v2/trips` с двумя рейсами и обеими допуслугами. Для своих дат получите ID рейсов и отеля из каталога.
+Пример тела `POST /api/trips` с двумя рейсами и обеими допуслугами. Для своих дат получите ID рейсов и отеля из каталога.
 
 ```json
 {
@@ -192,13 +192,13 @@ curl -fsS "$api/api/v2/trips/$order_id" | jq '{id, status, failureReason}'
 
 ## Сценарии бронирования
 
-Перелёты туда и обратно отправляются на бронирование вместе. После их подтверждения оркестратор обрабатывает выбранные услуги по порядку `отель → страховка → трансфер`. Если отказали оба рейса, замену можно начать с любого направления. При выборе замены учитываются время пересадки между сегментами и даты проживания. Подтверждённое направление при замене сохраняется. Отказ отеля позволяет выбрать другой отель или продолжить без проживания и трансфера. Отказ страховки запускает компенсацию поездки. При отказе трансфера заказ может перейти в `COMPLETED`, а у трансфера будет `FAILED`. Переходы диаграммы описывают работу оркестратора. Промежуточный статус может смениться в той же транзакции до следующего чтения заказа.
+Перелёты туда и обратно отправляются на бронирование вместе. Оркестратор ждёт результата обоих направлений, включая отмену попытки после таймаута. После подтверждения рейсов он обрабатывает выбранные услуги по порядку `отель → страховка → трансфер`. Если отказали оба рейса, замену можно начать с любого направления. Обратный рейс должен вылетать после прилёта туда, а новый рейс туда должен подходить к дате заселения. Подтверждённое направление при замене сохраняется. Отказ отеля позволяет выбрать другой отель или продолжить без проживания и трансфера. Отказ страховки запускает компенсацию поездки. При отказе трансфера заказ может перейти в `COMPLETED`, а у трансфера будет `FAILED`. Промежуточный статус может смениться в той же транзакции до следующего чтения заказа.
 
 ```mermaid
 stateDiagram-v2
     accTitle: Состояния заказа
     [*] --> IN_PROGRESS
-    IN_PROGRESS --> WAITING_FOR_FLIGHT: Рейс не подтверждён
+    IN_PROGRESS --> WAITING_FOR_FLIGHT: Попытки рейсов завершены, есть отказ
     WAITING_FOR_FLIGHT --> IN_PROGRESS: Выбран другой рейс
     IN_PROGRESS --> WAITING_FOR_HOTEL: Отель не подтверждён
     WAITING_FOR_HOTEL --> IN_PROGRESS: Замена или отказ от отеля
@@ -210,7 +210,7 @@ stateDiagram-v2
     COMPENSATING --> CANCELLED: Отмена пользователем завершена
     COMPENSATING --> FAILED: Компенсация отказа страховки
     COMPENSATING --> COMPENSATION_FAILED: Нужна ручная проверка
-    IN_PROGRESS --> COMPENSATION_FAILED: Исчерпаны попытки отмены
+    IN_PROGRESS --> COMPENSATION_FAILED: Отмена брони после таймаута не подтверждена
 ```
 
 При полной отмене оркестратор освобождает подходящие брони в обратном порядке `трансфер → страховка → отель → обратный рейс → рейс туда`. Уже отправленную незавершённую бронь можно отменить по ключу у провайдера. Шаги, которые ещё ожидали отправки, отменяются локально. Если автоматические попытки исчерпаны, статус `COMPENSATION_FAILED` требует ручной проверки. Повторная команда отмены в этом статусе автоматические попытки не возобновляет.
@@ -233,8 +233,12 @@ flowchart TD
     releaseOld --> oldTransfer[Сначала прежний трансфер при наличии]
     oldTransfer --> oldHotel[Затем прежний отель при наличии]
     oldHotel --> success[SUCCEEDED · DONE]
-    bookHotel -->|Отказ или таймаут| releaseNew[Отмена новых броней при наличии]
-    bookTransfer -->|Отказ или таймаут| releaseNew
+    bookHotel -->|Отказ| releaseNew[Отмена подтверждённых новых броней]
+    bookTransfer -->|Отказ| releaseNew
+    bookHotel -->|Таймаут| cancelByKey[Отмена спорной брони по ключу]
+    bookTransfer -->|Таймаут| cancelByKey
+    cancelByKey -->|Отмена подтверждена| releaseNew
+    cancelByKey -->|Попытки исчерпаны| review
     releaseNew --> failed[FAILED · прежние брони сохранены]
     releaseOld -->|Попытки исчерпаны| review[NEEDS_REVIEW]
     releaseNew -->|Попытки исчерпаны| review
@@ -324,7 +328,7 @@ docker compose exec -T postgres psql -U trips -d trips -c '\d trip_order_v2'
 
 - Цена рейса учитывает маршрут, день недели и число пассажиров. ID складывается из направления, даты, числа пассажиров и номера варианта.
 - Цена отеля равна тарифу за ночь, умноженному на число ночей и комнат. В комнате помещаются до двух гостей. ID зависит от города, дат, гостей и номера варианта.
-- Допуслуги имеют фиксированные цены из `GET /api/v2/catalog/extras`.
+- Допуслуги имеют фиксированные цены из `GET /api/catalog/extras`.
 
 ```json
 {"insurance": 690, "transfer": 2490, "currency": "RUB"}
@@ -334,7 +338,7 @@ docker compose exec -T postgres psql -U trips -d trips -c '\d trip_order_v2'
 
 Реализации в [`provider/mock/`](src/main/java/com/tbank/trips/provider/mock/) выдают тестовые номера броней с префиксами `FL-`, `HO-`, `IN-`, `TR-` и обрабатывают отмены. `ProviderWorker` принимает Kafka-команды, включает заданные симуляции и публикует ответы. `ProviderReservations` хранит результат попытки в PostgreSQL, чтобы повтор команды не создавал вторую бронь.
 
-Действия ниже включаются через `POST` на сервисе `providers`. При успехе ответ `200` с пустым телом. Неподдерживаемые `step` и `direction`, а также неположительное или нецелое значение `count` возвращают `400`. Их можно вызвать из раздела **Simulation** Swagger на `8081` или на `8080` в профиле `embedded`.
+Действия ниже включаются через `POST` на сервисе `providers`. При успехе ответ `200` с пустым телом. Неверный `step` в шаблонном маршруте, недопустимое направление и неположительное или нецелое значение `count` дают `400`. Команды есть в разделе **Simulation** Swagger на `8081` или на `8080` в профиле `embedded`.
 
 | Путь | Эффект |
 | --- | --- |
@@ -347,9 +351,9 @@ docker compose exec -T postgres psql -U trips -d trips -c '\d trip_order_v2'
 
 `DELETE /api/admin/simulate-fail/{step}` возвращает `200` с пустым телом и снимает все оставшиеся сбои выбранной услуги. Для рейса с `direction` сбрасывается только указанное направление. Запрос без `direction` снимает общие сбои рейса.
 
-`GET /api/admin/simulate-fail/{step}` возвращает `{"active":true}`, если для выбранной услуги или направления остались запланированные сбои. После отмены или расходования всех попыток возвращается `{"active":false}`.
+`GET /api/admin/simulate-fail/{step}` возвращает `{"active":true}`, если для указанной услуги или направления остались запланированные сбои. Для рейса без `direction` проверяется общий счётчик рейса. После отмены или расходования всех попыток возвращается `{"active":false}`.
 
-`step` принимает `flight`, `hotel`, `insurance`, `transfer` без учёта регистра. Параметр `direction` админской ручки также нечувствителен к регистру. `count` по умолчанию `1`. Для нескольких последовательных отказов или пропусков укажите положительное целое `N`. Попытки накапливаются отдельно для каждой услуги и типа сбоя. Для рейсов направленные отказы учитываются отдельно от отказов без направления. Параметр `direction` работает также для `/flight/hang` и `/flight/cancel`. Фронтенд всегда передаёт конкретное направление. Для каждого типа сбоя направленный счётчик расходуется раньше общего, а при бронировании пропуск ответа проверяется раньше отказа. Настройки симуляций общие для процесса провайдера, хранятся в памяти и сбрасываются после его перезапуска.
+В шаблонных путях `{step}` принимает `flight`, `hotel`, `insurance`, `transfer` без учёта регистра. Отдельные POST-пути из первых четырёх строк таблицы пишутся строчными буквами. Параметр `direction` доступен для рейса и нечувствителен к регистру. `count` по умолчанию равен `1`. Попытки накапливаются отдельно для каждой услуги, типа сбоя и направления. Для каждого типа сбоя направленный счётчик расходуется раньше общего, а при бронировании пропуск ответа проверяется раньше отказа. Фронтенд всегда передаёт направление рейса. Счётчики общие для заказов, хранятся в памяти провайдера и сбрасываются после его перезапуска.
 
 ```sh
 providers="${TRIPS_PROVIDER_TARGET:-http://127.0.0.1:8081}"
@@ -369,19 +373,19 @@ curl -fsS -X DELETE "$providers/api/admin/simulate-fail/flight?direction=RETURN"
 
 | Тест | Что покрывает |
 | --- | --- |
-| [BookingApiIntegrationTest](src/test/java/com/tbank/trips/api/BookingApiIntegrationTest.java) | 19 сценариев HTTP и Swagger через MockMvc, H2 и EmbeddedKafka. Проверяются каталог, идемпотентность, отказы, таймауты, замена рейса и отеля, отмена и повтор компенсации |
+| [BookingApiIntegrationTest](src/test/java/com/tbank/trips/api/BookingApiIntegrationTest.java) | 25 сценариев HTTP и Swagger через MockMvc, H2 и EmbeddedKafka. Проверяются каталог, идемпотентность, отказы, таймауты, замена рейса и отеля, отмена и повтор компенсации |
 | [ProviderWorkerTest](src/test/java/com/tbank/trips/provider/kafka/ProviderWorkerTest.java) | Kafka-команда v2 с прежним JSON-полем `trip` читается, а сообщение с прежним форматом ключа пропускается |
 
 ### HTTP на запущенном стеке
 
-[Скрипт smoke](scripts/smoke-v2.mjs) запускается Node.js 22 или новее без `npm install`. По умолчанию он обращается к API на `8080` и к мокам на `8081`. Переопределения `TRIPS_API_TARGET` и `TRIPS_PROVIDER_TARGET` принимают базовые URL. API можно проверить через порт фронтенда, а адрес симуляций должен указывать на провайдеров.
+Smoke-скрипт запускается на Node.js 22 или новее без `npm install`. По умолчанию он обращается к API на `8080` и к мокам на `8081`. Переменные `TRIPS_API_TARGET` и `TRIPS_PROVIDER_TARGET` принимают базовые URL. Для проверки через Nginx в обеих переменных можно указать порт фронтенда. [Скрипт smoke](scripts/smoke.mjs)
 
 ```sh
-node scripts/smoke-v2.mjs
+node scripts/smoke.mjs
 
 TRIPS_API_TARGET=http://127.0.0.1:3000 \
-TRIPS_PROVIDER_TARGET=http://127.0.0.1:8081 \
-node scripts/smoke-v2.mjs
+TRIPS_PROVIDER_TARGET=http://127.0.0.1:3000 \
+node scripts/smoke.mjs
 ```
 
 Обычный прогон выполняет 11 сценариев. Среди них двустороннее бронирование, замены рейсов и отелей, отказ нового трансфера, повтор создания и полная отмена. Скрипт создаёт тестовые заказы и переключает сбои. Запускайте его на отдельном стеке либо в момент, когда другие запросы не используют эти моки.
@@ -389,10 +393,10 @@ node scripts/smoke-v2.mjs
 Для проверки сохранения заказов после перезапуска из папки бэкенда выполните следующие команды на одном Compose-проекте. Используйте адрес API оркестратора и те же порты и тома на обоих этапах.
 
 ```sh
-node scripts/smoke-v2.mjs prepare-restart /tmp/trips-restart.json
+node scripts/smoke.mjs prepare-restart /tmp/trips-restart.json
 docker compose restart trips providers
 docker compose up -d --wait
-node scripts/smoke-v2.mjs verify-restart /tmp/trips-restart.json
+node scripts/smoke.mjs verify-restart /tmp/trips-restart.json
 ```
 
 Эта проверка сравнивает ожидающий и подтверждённый заказы с сохранёнными снимками, проверяет их ключи и завершает ожидающий заказ заменой рейса.
@@ -414,7 +418,7 @@ node scripts/smoke-v2.mjs verify-restart /tmp/trips-restart.json
 
 ### Что изменилось в бэкенде
 
-- Контроллеры, DTO, каталог, сущности, репозитории и обработка заказа разнесены по пакетам по их ответственности. Фронт использует девять маршрутов `/api/v2`. Swagger описывает их и админские симуляции. В схеме запроса отмечены обязательные поля, `hotelId` для смены допускает строку или `null`, границы длины `Idempotency-Key` заданы для всех четырёх изменяющих операций.
+- Контроллеры, DTO, каталог, сущности, репозитории и обработка заказа разнесены по пакетам по их ответственности. Фронт использует девять маршрутов `/api`. Swagger описывает их и админские симуляции. В схеме запроса отмечены обязательные поля, `hotelId` для смены допускает строку или `null`, границы длины `Idempotency-Key` заданы для всех четырёх изменяющих операций.
 - Удалены старый REST-контроллер, прежние модели и репозиторий заказов, `TripService`, дублирующие классы саги и её планировщик. Ошибки HTTP обрабатывает один `GlobalExceptionHandler`.
 - Из Kafka-воркера убрана прежняя ветка обработки и её временные карты. Все текущие команды обрабатывает `ProviderReservations` с хранением результата в PostgreSQL. Убраны прежний `CreateTripRequest` и лишний параметр из интерфейсов моков. Прежнее поле `trip` по-прежнему допустимо во входящих командах v2.
 - Проверки перенесены на действующий HTTP API и симуляции. Добавлена проверка чтения накопленных Kafka-команд. Зависимости Lombok оставлены для основного кода, где используются аннотации.

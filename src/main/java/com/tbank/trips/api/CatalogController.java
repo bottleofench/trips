@@ -23,7 +23,7 @@ import java.util.List;
 @Tag(name = "Catalog", description = "Тестовый каталог рейсов, отелей и дополнительных услуг")
 @RestController
 @Orchestrator
-@RequestMapping("/api/v2/catalog")
+@RequestMapping("/api/catalog")
 @RequiredArgsConstructor
 public class CatalogController {
 

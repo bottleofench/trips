@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Trips", description = "Создание, просмотр и изменение заказа")
 @RestController
 @Orchestrator
-@RequestMapping("/api/v2/trips")
+@RequestMapping("/api/trips")
 @RequiredArgsConstructor
 public class BookingController {
 

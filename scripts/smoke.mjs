@@ -6,9 +6,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 // Run against an isolated stack. Failure simulators affect the next booking on the target provider.
 const apiTarget = process.env.TRIPS_API_TARGET ?? 'http://127.0.0.1:8080';
 const providerTarget = process.env.TRIPS_PROVIDER_TARGET ?? 'http://127.0.0.1:8081';
-const tripPath = '/api/v2/trips';
-const catalogPath = '/api/v2/catalog';
-const newKey = () => `smoke-v2-${randomUUID()}`;
+const tripPath = '/api/trips';
+const catalogPath = '/api/catalog';
+const newKey = () => `smoke-${randomUUID()}`;
 const getTrip = id => request(`${tripPath}/${encodeURIComponent(id)}`);
 const getByKey = key => request(`${tripPath}/by-key/${encodeURIComponent(key)}`);
 
@@ -396,7 +396,7 @@ try {
   if (mode === undefined) await smoke();
   else if (mode === 'prepare-restart' && manifestPath && !extraArguments.length) await prepareRestart(manifestPath);
   else if (mode === 'verify-restart' && manifestPath && !extraArguments.length) await verifyRestart(manifestPath);
-  else assert.fail('Usage: node scripts/smoke-v2.mjs [prepare-restart|verify-restart <manifest-path>]');
+  else assert.fail('Usage: node scripts/smoke.mjs [prepare-restart|verify-restart <manifest-path>]');
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
